@@ -24,6 +24,12 @@
  * Usage: php scripts/build-map-data.php
  */
 
+/*
+ * Every mapped business's identifier is held, grouped by location, until the
+ * files are written -- more than the 128 MB some CLI builds default to.
+ */
+ini_set('memory_limit', '1G');
+
 $root = dirname(__DIR__);
 $output = $root . '/data/map';
 
@@ -35,143 +41,58 @@ $statuses = "('ACTIVE', 'PENDINACT')";
 
 $tables = array('corp', 'llc', 'lp', 'gp', 'bt', 'psa');
 
-/* ---------------------------------------------------------------- helpers */
-
-/**
- * Which locality a point falls in, by ray casting against each boundary.
- */
-function locality_for($longitude, $latitude, $localities)
-{
-    foreach ($localities as $fips => $locality)
-    {
-        /*
-         * The bounding box rejects the overwhelming majority of candidates
-         * without walking the ring, which matters at ~670,000 points.
-         */
-        if ($longitude < $locality['bbox'][0] || $longitude > $locality['bbox'][2]
-            || $latitude < $locality['bbox'][1] || $latitude > $locality['bbox'][3])
-        {
-            continue;
-        }
-
-        foreach ($locality['rings'] as $ring)
-        {
-            if (point_in_ring($longitude, $latitude, $ring))
-            {
-                return $fips;
-            }
-        }
-    }
-
-    return NULL;
-}
-
-function point_in_ring($x, $y, $ring)
-{
-    $inside = FALSE;
-    $count = count($ring);
-
-    for ($i = 0, $j = $count - 1; $i < $count; $j = $i++)
-    {
-        $xi = $ring[$i][0];
-        $yi = $ring[$i][1];
-        $xj = $ring[$j][0];
-        $yj = $ring[$j][1];
-
-        if ((($yi > $y) !== ($yj > $y))
-            && ($x < ($xj - $xi) * ($y - $yi) / ($yj - $yi) + $xi))
-        {
-            $inside = !$inside;
-        }
-    }
-
-    return $inside;
-}
-
 /* ------------------------------------------------------------ boundaries */
 
-$geojson = @file_get_contents($root . '/municipalities.geojson');
+/*
+ * Counties and independent cities only. Towns lie within counties, and the map is
+ * a choropleth of the 133 localities that between them cover the state exactly
+ * once; it draws them from municipalities.geojson, a generalised copy of the same
+ * Census boundaries, keyed by the same FIPS codes.
+ *
+ * Points are assigned against the full-resolution boundaries.geojson rather than
+ * that generalised file, and with holes honoured, so that the map's counts agree
+ * with the per-locality downloads (scripts/build-locality-files.php). Ignoring
+ * holes put every business in Charlottesville into Albemarle County too -- and
+ * whichever of the two came first in the file kept them.
+ */
+require $root . '/includes/class.Boundaries.php';
 
-if ($geojson === FALSE)
+try
 {
-    fwrite(STDERR, "build-map-data.php: cannot read municipalities.geojson\n");
+    $boundaries = new Boundaries($root . '/boundaries.geojson', function ($properties) {
+        return $properties['type'] !== 'town';
+    });
+}
+catch (RuntimeException $e)
+{
+    fwrite(STDERR, 'build-map-data.php: ' . $e->getMessage() . "\n");
     exit(1);
 }
 
-$parsed = json_decode($geojson, TRUE);
 $localities = array();
 
-foreach ($parsed['features'] as $feature)
+foreach ($boundaries->properties as $n => $properties)
 {
-    $properties = $feature['properties'];
+    $bbox = $boundaries->bbox($n);
 
-    if (($properties['STATEFP'] ?? '') !== '51')
-    {
-        continue;
-    }
-
-    $rings = array();
-
-    /*
-     * A locality is a Polygon or, where it has islands, a MultiPolygon. Only the
-     * outer ring of each part is needed: holes are rare and cost more to handle
-     * than they save.
-     */
-    $geometry = $feature['geometry'];
-
-    if ($geometry['type'] === 'Polygon')
-    {
-        $rings[] = $geometry['coordinates'][0];
-    }
-    elseif ($geometry['type'] === 'MultiPolygon')
-    {
-        foreach ($geometry['coordinates'] as $polygon)
-        {
-            $rings[] = $polygon[0];
-        }
-    }
-
-    $min_x = $min_y = INF;
-    $max_x = $max_y = -INF;
-
-    foreach ($rings as $ring)
-    {
-        foreach ($ring as $point)
-        {
-            $min_x = min($min_x, $point[0]);
-            $max_x = max($max_x, $point[0]);
-            $min_y = min($min_y, $point[1]);
-            $max_y = max($max_y, $point[1]);
-        }
-    }
-
-    $localities[$properties['COUNTYFP']] = array(
-        'name'  => preg_replace('/\bcity\b/', 'City', $properties['NAMELSAD']),
-        'rings' => $rings,
-        'bbox'  => array($min_x, $min_y, $max_x, $max_y),
+    $localities[$properties['county']] = array(
+        'name'   => $properties['name'],
         'centre' => array(
-            round(($min_x + $max_x) / 2, 4),
-            round(($min_y + $max_y) / 2, 4),
+            round(($bbox[0] + $bbox[2]) / 2, 4),
+            round(($bbox[1] + $bbox[3]) / 2, 4),
         ),
     );
 }
 
 echo 'Loaded ' . count($localities) . " locality boundaries\n";
 
-/* --------------------------------------------------------------- geocode */
+/* -------------------------------------------------------------- database */
 
-require $root . '/includes/class.Geocode.php';
-
-$_SERVER['DOCUMENT_ROOT'] = $root;
-
-$geocode = new Geocode;
-
-if ($geocode->connect() === FALSE)
-{
-    fwrite(STDERR, "build-map-data.php: data/addresses.db not found; nothing to map\n");
-    exit(1);
-}
-
+/*
+ * Coordinates are read from the Latitude and Longitude columns, which
+ * scripts/geocode-businesses.php fills from data/addresses.db while the database
+ * is being built.
+ */
 $business_db = $root . '/data/vabusinesses.sqlite';
 
 if (!is_readable($business_db))
@@ -199,7 +120,7 @@ foreach ($tables as $table)
      * row per EntityID is what makes the counts mean "businesses".
      */
     $result = $db->query(
-        'SELECT EntityID, Street1, Street2, City, State, Zip
+        'SELECT EntityID, Latitude, Longitude
         FROM ' . $table . '
         WHERE Status IN ' . $statuses . '
         AND Street1 <> ""
@@ -211,20 +132,21 @@ foreach ($tables as $table)
     {
         $total++;
 
-        $point = $geocode->coordinates(
-            $row['Street1'],
-            $row['Street2'],
-            $row['City'],
-            $row['State'],
-            $row['Zip']
-        );
-
-        if ($point === FALSE)
+        if ($row['Latitude'] === NULL || $row['Longitude'] === NULL)
         {
             continue;
         }
 
-        $fips = locality_for($point['longitude'], $point['latitude'], $localities);
+        $point = array(
+            'latitude'  => (float) $row['Latitude'],
+            'longitude' => (float) $row['Longitude'],
+        );
+
+        /*
+         * Counties and cities do not overlap, so a point is in one at most.
+         */
+        $found = $boundaries->locate($point['longitude'], $point['latitude']);
+        $fips = empty($found) ? NULL : $boundaries->properties[$found[0]]['county'];
 
         if ($fips === NULL)
         {

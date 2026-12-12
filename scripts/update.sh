@@ -331,5 +331,13 @@ if ! php ../scripts/build-map-data.php; then
     echo "Note: could not rebuild the map data; the map will show the previous build" >&2
 fi
 
+# Rebuild the per-locality downloads -- one CSV for each county, city and town,
+# placed by coordinates against boundaries.geojson. Not fatal, for the same
+# reason as the map: the statewide files above are the update, and on failure
+# the previous week's locality files are left in place rather than emptied.
+if ! php ../scripts/build-locality-files.php; then
+    echo "Note: could not rebuild the locality files; /data/ will offer the previous build" >&2
+fi
+
 # Log the fact that this update was made
 MESSAGE="All records updated."

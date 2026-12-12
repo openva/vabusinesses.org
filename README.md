@@ -99,6 +99,33 @@ The archive no longer ships `Tables.csv`, which `load-data.sql` imports for the
 code-to-description lookups, so it is regenerated from the checked-in
 `includes/tables.json`.
 
+### Locality files
+
+Each update also writes `data/localities/<slug>.csv`, one file per county,
+independent city and incorporated town (`albemarle-county.csv`,
+`charlottesville-city.csv`, `scottsville-town.csv`), plus an `index.json`
+describing them. `/data/` lists them. They are built by
+`scripts/build-locality-files.php`, which runs after the map rebuild. If it
+fails, the run still succeeds and last week's files stay up.
+
+Businesses are placed by their geocoded coordinates, tested against
+`boundaries.geojson`, never by the `City` field: a "Charlottesville" address is
+as often in Albemarle County as in the city. A town is part of its county, so a
+business in Scottsville appears in both files. An address that hasn't been
+geocoded appears in no locality file.
+
+`boundaries.geojson` holds full-resolution Census TIGER boundaries (simplified
+to within one metre). Both this and the map's per-locality counts use it, through
+`includes/class.Boundaries.php`, so the two always agree. That class respects
+holes in boundaries, which matters in Virginia: Albemarle County is a ring around
+Charlottesville, and 16 other localities have holes. `municipalities.geojson`, by
+contrast, is a generalised file used only to draw the map in the browser. To regenerate the boundaries after a TIGER release,
+download and unzip the national county file and Virginia's place file, then run:
+
+```sh
+php scripts/build-boundaries.php tl_2025_us_county.shp tl_2025_51_place.shp
+```
+
 ### Quirks of the SCC data
 
 The shape of the data has changed since this site was first written:

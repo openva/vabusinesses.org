@@ -96,6 +96,99 @@ if ($newest > 0)
     <p class="meta">Last updated ' . date('F j, Y', $newest) . '.</p>';
 }
 
+/*
+ * One file per county, independent city and incorporated town, built by
+ * scripts/build-locality-files.php. Towns are listed beside the county they are
+ * in, since they are part of it, rather than as a third of the rows in the table.
+ */
+$locality_index = __DIR__ . '/data/localities/index.json';
+$localities = is_readable($locality_index)
+    ? json_decode(file_get_contents($locality_index), TRUE)
+    : NULL;
+
+if (is_array($localities) && !empty($localities['localities']))
+{
+    $parents = $towns = array();
+
+    foreach ($localities['localities'] as $locality)
+    {
+        $path = __DIR__ . '/data/localities/' . $locality['slug'] . '.csv';
+
+        if (!is_readable($path))
+        {
+            continue;
+        }
+
+        $locality['href'] = '/data/localities/' . rawurlencode($locality['slug']) . '.csv';
+        $locality['size'] = human_filesize($path);
+
+        if ($locality['type'] === 'town')
+        {
+            $towns[$locality['county']][] = $locality;
+        }
+        else
+        {
+            $parents[] = $locality;
+        }
+    }
+
+    usort($parents, function ($a, $b) { return strcmp($a['name'], $b['name']); });
+
+    $page_body .= '
+    <section>
+        <h2>By locality</h2>
+        <p>Every business whose principal office is in a given county, city or
+        town, of every type and status, in one file each. Businesses are placed by
+        the geocoded location of their address, not by the city named in it -- so
+        a Charlottesville mailing address in Albemarle County is listed under
+        Albemarle. Towns are part of their counties, and their businesses appear
+        in both files. Businesses whose address could not be geocoded are in the
+        statewide files above, but in no locality file.</p>
+        <table>
+            <caption class="visually-hidden">Businesses by locality</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Locality</th>
+                    <th scope="col" class="numeric">Businesses</th>
+                    <th scope="col" class="numeric">Size</th>
+                    <th scope="col">Towns</th>
+                </tr>
+            </thead>
+            <tbody>';
+
+    foreach ($parents as $parent)
+    {
+        $within = array();
+
+        if ($parent['type'] === 'county')
+        {
+            $list = $towns[$parent['county']] ?? array();
+            usort($list, function ($a, $b) { return strcmp($a['name'], $b['name']); });
+
+            foreach ($list as $town)
+            {
+                $within[] = '<a href="' . htmlspecialchars($town['href'], ENT_QUOTES, 'UTF-8') . '">'
+                    . htmlspecialchars(preg_replace('/ Town$/', '', $town['name']), ENT_QUOTES, 'UTF-8')
+                    . '</a>&nbsp;(' . number_format($town['count']) . ')';
+            }
+        }
+
+        $page_body .= '
+                <tr>
+                    <td data-label="Locality"><a href="' . htmlspecialchars($parent['href'], ENT_QUOTES, 'UTF-8') . '">'
+                        . htmlspecialchars($parent['name'], ENT_QUOTES, 'UTF-8') . '</a></td>
+                    <td data-label="Businesses" class="numeric">' . number_format($parent['count']) . '</td>
+                    <td data-label="Size" class="numeric">' . htmlspecialchars($parent['size'], ENT_QUOTES, 'UTF-8') . '</td>
+                    <td data-label="Towns">' . implode(', ', $within) . '</td>
+                </tr>';
+    }
+
+    $page_body .= '
+            </tbody>
+        </table>
+    </section>';
+}
+
 $page_body .= '
     <section>
         <h2>The original data</h2>
