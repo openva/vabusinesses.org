@@ -14,6 +14,14 @@
 # /api/ instead, which is what local development does.
 SetEnv STATIC_API_URL https://data.vabusinesses.org
 
+# Compress the bulk CSV downloads in flight. They shrink by about 80%, and
+# Cloudflare does not compress text/csv by default, so without this they go out
+# at full size. mod_deflate adds "Vary: Accept-Encoding", so a client that does
+# not ask for gzip still gets plain CSV.
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/csv
+</IfModule>
+
 RewriteEngine On
 
 # vabusinesses.org is the canonical hostname: send www. there, keeping the path
