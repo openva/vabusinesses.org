@@ -153,10 +153,12 @@ define('STATIC_API_URL', rtrim(getenv('STATIC_API_URL') ?: '', '/'));
 /*
  * The hostnames this site answers to. The first is the canonical one, used when
  * SERVER_NAME cannot be trusted. Add any alias the site is also served under.
+ *
+ * www.vabusinesses.org is deliberately absent: .htaccess redirects it to the
+ * canonical name, and these self-requests do not follow redirects.
  */
 $known_hosts = array(
     'vabusinesses.org',
-    'www.vabusinesses.org',
     'localhost',
 );
 
