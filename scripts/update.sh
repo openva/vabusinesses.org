@@ -15,6 +15,9 @@ function finish {
     if [[ -n "${WORKDIR:-}" ]]; then
         rm -rf "$WORKDIR"
     fi
+    if [[ -n "${STAGING:-}" ]]; then
+        rm -rf "$STAGING"
+    fi
 
     # Any non-zero exit that didn't set its own message is still a failure, and
     # must be reported as one rather than silently reporting success.
@@ -172,16 +175,17 @@ done
 
 echo Renamed files
 
-# Remove any old CSV files
-if [[ -d ../data/ ]]; then
-    rm -f ../data/*.csv
-else
-    mkdir ../data/
-fi
+# Do all of the work in a staging directory, and move the files into data/ only
+# when they are finished. data/ is served to the public, through Cloudflare: a
+# file edited in place there can be downloaded, and cached, half-processed. The
+# staging directory is inside data/ so that it is on the same filesystem, which
+# makes each of those moves an atomic rename. mktemp makes it readable only by
+# this user, so the web server cannot serve from it.
+ROOT="$(cd .. && pwd)"
+mkdir -p "$ROOT/data"
+STAGING=$(mktemp -d "$ROOT/data/.staging.XXXXXX")
 
-echo removed old CSV files maybe
-
-cd ../data/ || exit 1
+cd "$STAGING" || exit 1
 
 # Move over our new CSV files
 mv -f "$WORKDIR"/data/*.csv .
@@ -194,7 +198,7 @@ echo Moved files
 # from there rather than shipping a database with an empty "tables" table.
 if ! jq -r '(["TableID","TableContents","ColumnID","ColumnValue","Description"]),
             (.[] | [.TableID, .TableContents, .ColumnID, .ColumnValue, .Description])
-            | @csv' ../includes/tables.json > tables.csv; then
+            | @csv' "$ROOT/includes/tables.json" > tables.csv; then
     MESSAGE="Failed: could not build tables.csv from includes/tables.json"
     exit 1
 fi
@@ -249,7 +253,7 @@ echo Replaced a bunch of stuff
 # otherwise be stored verbatim and break every lookup by ID.
 for filename in *.csv
 do
-    if ! php ../scripts/trim-csv.php < "$filename" > trimmed.tmp; then
+    if ! php "$ROOT/scripts/trim-csv.php" < "$filename" > trimmed.tmp; then
         MESSAGE="Failed: could not trim field padding from $filename"
         exit 1
     fi
@@ -267,13 +271,12 @@ tr -d '\r' < lp.csv |awk '{gsub(/,$/,""); print}' > temp.csv && mv -f temp.csv l
 
 echo Fixed newlines
 
-# Create a temporary SQLite file, to avoid touching any that might already
-# exist (this prevents downtime). Pipe stderr to /dev/null, which is bad
+# Build the SQLite file here in staging, to avoid touching the live one (this
+# prevents downtime). Pipe stderr to /dev/null, which is bad
 # because it keeps us from knowing about errors, but for the best because
 # otherwise it complains about any record that ends with a series of empty
 # fields, which is hundreds of thousands.
-rm -f temp.sqlite
-if ! sqlite3 temp.sqlite < ../scripts/load-data.sql 2>/dev/null; then
+if ! sqlite3 vabusinesses.sqlite < "$ROOT/scripts/load-data.sql" 2>/dev/null; then
     MESSAGE="Failed: data could not be loaded into SQLite"
     exit 1
 fi
@@ -285,7 +288,7 @@ echo "Data loaded into SQLite"
 # the site silently serves nothing.
 for table in corp llc lp tables
 do
-    ROWS=$(sqlite3 temp.sqlite "SELECT count(*) FROM $table;" 2>/dev/null || echo 0)
+    ROWS=$(sqlite3 vabusinesses.sqlite "SELECT count(*) FROM $table;" 2>/dev/null || echo 0)
     if [[ "$ROWS" -lt 1 ]]; then
         MESSAGE="Failed: table '$table' is empty in the newly built database; keeping the existing one"
         exit 1
@@ -297,7 +300,7 @@ done
 # if the SCC stops shipping one.
 for table in gp bt psa
 do
-    ROWS=$(sqlite3 temp.sqlite "SELECT count(*) FROM $table;" 2>/dev/null || echo 0)
+    ROWS=$(sqlite3 vabusinesses.sqlite "SELECT count(*) FROM $table;" 2>/dev/null || echo 0)
     if [[ "$ROWS" -lt 1 ]]; then
         echo "  $table: absent from this archive"
     else
@@ -315,13 +318,30 @@ done
 # live and can lag a week behind without anyone noticing, but these columns are
 # part of the database being built and there is no second chance to fill them in
 # once it is promoted.
-if ! php ../scripts/geocode-businesses.php temp.sqlite; then
+if ! php "$ROOT/scripts/geocode-businesses.php" "$STAGING/vabusinesses.sqlite"; then
     MESSAGE="Failed: could not geocode businesses in the newly built database; keeping the existing one"
     exit 1
 fi
 
-# Put the file in its final location
-mv -f temp.sqlite vabusinesses.sqlite
+# Zip the database for download: at full size it is over Cloudflare's 512 MB
+# limit for cacheable files. Not fatal, because without a ZIP the site offers the
+# original instead.
+if ! zip -q vabusinesses.sqlite.zip vabusinesses.sqlite; then
+    echo "Note: could not zip the database; /data/ will offer it uncompressed" >&2
+    rm -f vabusinesses.sqlite.zip
+fi
+
+# Everything is ready, so put it in its final location. First drop any published
+# file that this build did not produce, so that last week's copy does not linger.
+for published in "$ROOT"/data/*.csv "$ROOT/data/vabusinesses.sqlite.zip"
+do
+    if [[ ! -f "$(basename "$published")" ]]; then
+        rm -f "$published"
+    fi
+done
+mv -f -- *.csv vabusinesses.sqlite* "$ROOT/data/"
+
+cd "$ROOT/data" || exit 1
 
 # Rebuild the map data from the new database. This is not fatal: the map is a
 # feature of the site, not of the data, and a failure here should not discard an

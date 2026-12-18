@@ -12,6 +12,14 @@
  */
 function data_files()
 {
+    /*
+     * The database is offered zipped, because at full size it is too big for
+     * Cloudflare to cache. Fall back to the original if no ZIP has been built.
+     */
+    $database = is_readable(dirname(__DIR__) . '/data/vabusinesses.sqlite.zip')
+        ? 'vabusinesses.sqlite.zip'
+        : 'vabusinesses.sqlite';
+
     return array(
 
         /*
@@ -85,7 +93,7 @@ function data_files()
             'about' => 'The codes used throughout the data, and what they mean.',
             'group' => 'Reference',
         ),
-        'vabusinesses.sqlite' => array(
+        $database => array(
             'label' => 'Everything, as SQLite',
             'about' => 'All of the above, loaded into a single SQLite database.',
             'group' => 'Reference',

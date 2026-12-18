@@ -49,6 +49,11 @@ if ! command -v unzip > /dev/null; then
     packages+=("unzip")
 fi
 
+if ! command -v zip > /dev/null; then
+    # scripts/update.sh zips the SQLite database for download.
+    packages+=("zip")
+fi
+
 if ! command -v npm > /dev/null; then
     packages+=("npm")
 fi

@@ -22,12 +22,34 @@ SetEnv STATIC_API_URL https://data.vabusinesses.org
     AddOutputFilterByType DEFLATE text/csv
 </IfModule>
 
+# mod_deflate appends "-gzip" to the ETag, but Apache then compares the ETag a
+# cache sends back against the unsuffixed one, so it never matches and the whole
+# file is sent again instead of a 304. Strip the suffix from what comes in.
+RequestHeader edit* If-None-Match "-gzip\"" "\""
+
+# The bulk data is rebuilt weekly, under filenames that do not change. Let
+# Cloudflare (s-maxage) and browsers (max-age) reuse a copy for an hour, then
+# check it against the ETag. An unchanged file costs this server only a 304, so
+# a short lifetime keeps files fresh without sending them out again.
+#
+# Cloudflare caches .csv and .zip by default, but .json only with a Cache Rule;
+# see "Caching" in the README.
+<If "%{REQUEST_URI} =~ m#^/data/.+\.(csv|json|zip)$#">
+    Header set Cache-Control "public, max-age=3600, s-maxage=3600"
+</If>
+
 RewriteEngine On
 
 # vabusinesses.org is the canonical hostname: send www. there, keeping the path
 # and query string. This comes first so that nothing is served under www.
 RewriteCond %{HTTP_HOST} ^www\.vabusinesses\.org$ [NC]
 RewriteRule ^ https://vabusinesses.org%{REQUEST_URI} [R=301,L]
+
+# The SQLite database is about 1 GB, and Cloudflare will not cache a file over
+# 512 MB, so every download of it would come from this server. Send people to
+# the zipped copy, which does fit, whenever there is one.
+RewriteCond %{DOCUMENT_ROOT}/data/vabusinesses.sqlite.zip -f
+RewriteRule ^data/vabusinesses\.sqlite$ /data/vabusinesses.sqlite.zip [R=302,L]
 
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule . index.php [L]

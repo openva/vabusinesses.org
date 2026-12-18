@@ -1,19 +1,20 @@
+-- Run from the directory that holds the CSV files.
 .mode csv
-.import ../data/amendment.csv amendment
-.import ../data/lp.csv lp
-.import ../data/name_history.csv name_history
-.import ../data/reserved_name.csv reserved_name
-.import ../data/tables.csv tables
-.import ../data/corp.csv corp
-.import ../data/llc.csv llc
-.import ../data/merger.csv merger
-.import ../data/officer.csv officer
+.import amendment.csv amendment
+.import lp.csv lp
+.import name_history.csv name_history
+.import reserved_name.csv reserved_name
+.import tables.csv tables
+.import corp.csv corp
+.import llc.csv llc
+.import merger.csv merger
+.import officer.csv officer
 
 -- Entity types the SCC added after this site was built: general partnerships,
 -- business trusts and public service authorities. Same schema as lp.csv.
-.import ../data/gp.csv gp
-.import ../data/bt.csv bt
-.import ../data/psa.csv psa
+.import gp.csv gp
+.import bt.csv bt
+.import psa.csv psa
 CREATE INDEX corpIncorpDate ON corp (IncorpDate);
 CREATE INDEX corpName ON corp (Name);
 CREATE INDEX llcName ON llc (Name);
